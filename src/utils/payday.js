@@ -15,6 +15,7 @@ export function nextPayday(rule,today) {
   const day = Number(rule.day);
   if (!Number.isInteger(day) || day<1 || day>31) return null;
   const start = new Date(today.getFullYear(),today.getMonth(),today.getDate());
+  // 从上月检查，避免月底发薪顺延到本月后被漏掉。
   for (let i=-1;i<=1;i++) {
     const last = new Date(start.getFullYear(),start.getMonth()+i+1,0);
     const d = new Date(last.getFullYear(),last.getMonth(),Math.min(day,last.getDate()));
