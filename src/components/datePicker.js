@@ -1,6 +1,7 @@
 import {html, render} from 'lit';
 import {formatDate, parseDate} from '../utils/events.js';
 
+// 月历跳转和事件编辑共用；切换年月只更新预览，选定日期才回写。
 export function datePicker(value, commit) {
   const selected = parseDate(value) || new Date();
   function open(ev) {
