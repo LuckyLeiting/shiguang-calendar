@@ -58,6 +58,7 @@ export function nextOccurrence(event, today = startOfToday()) {
 
   const date = parseDate(event.date);
   if (!date) return null;
+  // 按月重复保留首次日期作为下限，不在起始月份之前补记事件。
   if (event.monthly && event.type !== 'rest') {
     const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     if (date >= start) return date;
