@@ -90,6 +90,7 @@ export class MainPage extends SunPanelPageElement {
     const days = new Date(y, m + 1, 0).getDate();
     const rows = Math.ceil((startPad + days) / 7);
     const today = this.now;
+    // 按所查看月份的月初计算，避免历史月份被今天的倒计时过滤掉。
     const anniversaries = new Map();
     for (const event of this._events || []) {
       if (!event?.title) continue;
