@@ -1,8 +1,9 @@
 import { html, css } from 'lit';
 import { SunPanelPageElement } from '@sun-panel/micro-app';
 import { WEEK_NAMES, getDayLabel, solarToLunar, TERM_NAMES, SOLAR_FESTIVALS, LUNAR_FESTIVALS } from '../utils/lunar.js';
+import { datePicker } from './datePicker.js';
 import { eventIcon } from './eventIcon.js';
-import { buildTimeline, daysUntil, urgencyColor } from '../utils/events.js';
+import { buildTimeline, daysUntil, urgencyColor, nextOccurrence, formatDate, parseDate } from '../utils/events.js';
 import { createStore } from '../utils/store.js';
 
 /** 设置页保存后广播 */
@@ -60,9 +61,10 @@ export class MainPage extends SunPanelPageElement {
 
   async _load() {
     const db = this._db || createStore(this.spCtx, { node: 'events', prefix: 'sp:calendarTerms:' });
-    const { values } = await db.readMany(['list']);
+    const { values } = await db.readMany(['list','settings']);
     const list = values.list || [];
-    this._events = Array.isArray(list) ? list : [];
+    this._events = Array.isArray(list) ? list.filter(e => e.type !== 'rest' || values.settings?.showRoster !== false) : [];
+    if (values.settings?.showRoster === false && this.selected?.label === '休息日') this.selected = null;
     this.timeline = buildTimeline({
       events: this._events,
       includeFestivals: this._jumpParam?.includeFestivals ?? true,
@@ -88,11 +90,20 @@ export class MainPage extends SunPanelPageElement {
     const days = new Date(y, m + 1, 0).getDate();
     const rows = Math.ceil((startPad + days) / 7);
     const today = this.now;
+    const anniversaries = new Map();
+    for (const event of this._events || []) {
+      if (!event?.title) continue;
+      const date = nextOccurrence(event, base);
+      if (!date || date.getFullYear() !== y || date.getMonth() !== m) continue;
+      if (!anniversaries.has(+date)) anniversaries.set(+date, []);
+      anniversaries.get(+date).push(event);
+    }
     const out = [];
     for (let i = 0; i < rows * 7; i++) {
       const d = new Date(y, m, i - startPad + 1);
       const inMonth = d.getMonth() === m;
       out.push({
+        anniversaries: anniversaries.get(+d) || [],
         day: d.getDate(),
         inMonth,
         date: d,
@@ -126,6 +137,7 @@ export class MainPage extends SunPanelPageElement {
     const base = new Date(this.now.getFullYear(), this.now.getMonth() + this.monthOffset, 1);
     const { cells, rows } = this._cells();
     const sel = this.selected;
+    const names = cells.find(c => sel && +c.date === +sel.date)?.anniversaries || [];
     return html`
       <div class="wrap">
         <div class="cal-panel">
@@ -135,6 +147,7 @@ export class MainPage extends SunPanelPageElement {
               <span>${this.now.getMonth() === base.getMonth() && this.now.getFullYear() === base.getFullYear() ? '本月' : ''}</span>
             </div>
             <div class="nav">
+              <div class="jump-label">跳转 ${datePicker(formatDate(sel?.date || (this.monthOffset ? base : this.now)), value => this._go(parseDate(value)))}</div>
               <button @click=${() => { this.selected = null; this.monthOffset--; }}>‹</button>
               <button @click=${() => this._go(new Date())}>今天</button>
               <button @click=${() => { this.selected = null; this.monthOffset++; }}>›</button>
@@ -151,7 +164,8 @@ export class MainPage extends SunPanelPageElement {
                 @click=${() => c.inMonth && this._select(c)}
               >
                 <span class="num">${c.day}</span>
-                <span class="lbl ${labelKind(c.label)}">${c.label}</span>
+                ${!c.anniversaries.length || labelKind(c.label) ? html`<span class="lbl ${labelKind(c.label)}">${c.label}</span>` : ''}
+                ${c.anniversaries.length ? html`<span class="ann ${c.anniversaries[0].type}" title=${c.anniversaries.map(e => e.title).join(' · ')}>${c.anniversaries[0].title}${c.anniversaries.length > 1 ? ` +${c.anniversaries.length - 1}` : ''}</span>` : ''}
               </button>`,
   )}
           </div>
@@ -160,7 +174,7 @@ export class MainPage extends SunPanelPageElement {
             ${sel
     ? html`<span class="d-date">${sel.date.getMonth() + 1}月${sel.date.getDate()}日 · 周${WEEK_NAMES[sel.date.getDay()]}</span>
                   <span class="d-lunar">${sel.lunar ? `${sel.lunar.lYear}年 ${sel.lunar.monthName}${sel.lunar.dayName}` : ''}</span>
-                  <span class="d-label">${sel.label || ''}</span>`
+                  ${names.length ? html`<span class="ann-detail">${names.map(e => html`<span class=${e.type}>${e.title}</span>`)}</span>` : html`<span class="d-label">${sel.label || ''}</span>`}`
     : html`<span class="d-lunar">点选日期查看农历</span>`}
           </div>
         </div>
@@ -449,14 +463,27 @@ export class MainPage extends SunPanelPageElement {
     .cell.today { background:transparent; }
     .cell {isolation:isolate; min-width:0;}
     .cell.today .num {position:relative;}
-    .cell.today .num::after {content:''; position:absolute; left:calc(100% + 4px); top:40%; width:4px; height:4px; border-radius:50%; background:#82e4ff;}
+    .cell.today .num::after {content:''; position:absolute; left:50%; transform:translateX(-50%); bottom:calc(100% + 2px); width:4px; height:4px; border-radius:50%; background:#82e4ff;}
     .cell.sel {color:white; outline:none; background:transparent;}
     .cell.sel::before {content:''; position:absolute; inset:0; margin:auto; z-index:-1; pointer-events:none; width:min(56px,100%); height:min(52px,100%); border-radius:11px; background:linear-gradient(150deg,#398ac766,#7365d05c); box-shadow:inset 0 0 0 1px #91dcffb3;}
     .cell.sel:focus-visible::before {outline:2px solid #b8eaff;}
     .cell .lbl.term,.cell .lbl.festival {font-size:12px; font-weight:700; padding:1px 4px; box-sizing:border-box; border-radius:5px;}
     .cell .lbl.term {color:#83f6cf; background:#27cb951c;}
     .cell .lbl.festival {color:#ffda84; background:#ffb3331c;}
-    .detail {border-color:#ffffff21;}
+    .detail {border-color:#ffffff21; flex-wrap:wrap; max-height:80px; overflow:auto;}
+    .ann-detail {color:#ffadd4; overflow-wrap:anywhere; margin-left:auto;}
+    .cal-head,.nav {flex-wrap:wrap; gap:6px;}
+    .jump-label {display:flex; align-items:center; gap:5px; color:#bacce2; font-size:12px;}
+    .jump-date {font:inherit; color:#f3f7ff; background:#ffffff0d; border:1px solid #ffffff24; border-radius:8px; padding:3px 5px;}
+    .ann-detail {display:flex; gap:8px; flex-wrap:wrap;}
+    .cell:has(.lbl):has(.ann) {gap:1px;}
+    .cell.sel:has(.lbl):has(.ann)::before {height:min(64px,100%);width:min(72px,100%);}
+    .cell .ann.anniversary,.ann-detail .anniversary {color:#d6b4ff; background:#9759fb30;}
+    .cell .ann.custom,.ann-detail .custom {color:#90daff; background:#228be833;}
+    .cell .ann.reminder,.ann-detail .reminder {color:#ffab87; background:#ff69462b;}
+    .cell .ann.payday,.ann-detail .payday {color:#ffe999;background:#c98c213b;}
+    .cell .ann.rest,.ann-detail .rest {color:#c5f78a; background:#84c53429;}
+    .cell .ann {max-width:96%; box-sizing:border-box; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:#ffb2d9; background:#fc579f26; border-radius:5px; font-size:11.5px; line-height:16px; font-weight:700; padding:0 3px;}
     .list {scrollbar-color:#ffffff38 transparent;}
     .list::-webkit-scrollbar-thumb {background:#ffffff38;}
     .days {color:color-mix(in srgb,var(--accent) 52%,white);}

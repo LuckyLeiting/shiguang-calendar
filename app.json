@@ -1,7 +1,7 @@
 {
   "appJsonVersion": "1.1",
   "author": "chenggegedeid",
-  "version": "2.1.4",
+  "version": "2.3.1",
   "entry": "main.js",
   "icon": "icon.png",
   "debug": false,
@@ -31,9 +31,9 @@
     "pages": {
       "calendar-config": {
         "type": "config",
-        "background": "linear-gradient(160deg, #eef4fb 0%, #f7f4fb 100%)",
-        "backgroundDark": "linear-gradient(160deg, #1a1f26 0%, #221d29 100%)",
-        "headerTextColor": "#15171a",
+        "background": "rgba(10, 22, 44, 0.36)",
+        "backgroundDark": "rgba(10, 22, 44, 0.36)",
+        "headerTextColor": "#eef6ff",
         "headerTextColorDark": "#f2f2f7",
         "width": 780,
         "height": 760,

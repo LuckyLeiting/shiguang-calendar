@@ -11,6 +11,7 @@ const TERM_ICONS = {
 }; // 冬至由 eventIcon 渲染汤圆 SVG，碗仅作文本回退。
 
 export const EVENT_TYPES = {
+  rest: { label: '休息日', emoji: '😴' },
   custom: { label: '自定义节日', emoji: '✨' },
   birthday: { label: '生日', emoji: '🎂' },
   anniversary: { label: '纪念日', emoji: '💗' },
@@ -44,7 +45,9 @@ export function daysUntil(target, today = startOfToday()) {
 /**
  * 计算事件下一次发生的日期
  */
+import { nextPayday } from './payday.js';
 export function nextOccurrence(event, today = startOfToday()) {
+  if (event.type === 'payday') return nextPayday(event, today);
   // 农历事件：按农历月日反推公历，天然「每年重复」
   if (event.calendar === 'lunar') {
     const lm = Number(event.lMonth);
@@ -55,6 +58,16 @@ export function nextOccurrence(event, today = startOfToday()) {
 
   const date = parseDate(event.date);
   if (!date) return null;
+  if (event.monthly && event.type !== 'rest') {
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    if (date >= start) return date;
+    // 从原始日号重新计算，短月跳过，不让 31 日溢出到下月。
+    for (let offset = 0; offset <= 2; offset++) {
+      const candidate = new Date(start.getFullYear(), start.getMonth() + offset, date.getDate());
+      if (candidate.getDate() === date.getDate() && candidate >= start) return candidate;
+    }
+    return null;
+  }
   if (!event.yearly) return date;
 
   const target = new Date(today.getFullYear(), date.getMonth(), date.getDate());
@@ -136,11 +149,12 @@ export function buildTimeline({ events = [], includeFestivals = true, includeTer
     items.push({
       id: e.id,
       title: e.title || '未命名',
-      emoji: e.emoji || EVENT_TYPES[e.type]?.emoji || '📌',
+      emoji: e.type === 'rest' ? EVENT_TYPES.rest.emoji : e.emoji || EVENT_TYPES[e.type]?.emoji || '📌',
       type: e.type || 'reminder',
       date: next,
       days: daysUntil(next, today),
-      yearly: !!e.yearly,
+      yearly: !!e.yearly && !e.monthly,
+      monthly: !!e.monthly && e.calendar !== 'lunar' && e.type !== 'rest',
       calendar: e.calendar === 'lunar' ? 'lunar' : 'solar',
       lMonth: e.lMonth,
       lDay: e.lDay,

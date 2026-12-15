@@ -16,9 +16,9 @@ export default {
       component: CalendarConfig,
       type: 'config',
       // 配置页背景（深色模式下用 backgroundDark）
-      background: 'linear-gradient(160deg, #eef4fb 0%, #f7f4fb 100%)',
-      backgroundDark: 'linear-gradient(160deg, #1a1f26 0%, #221d29 100%)',
-      headerTextColor: '#15171a',
+      background: 'rgba(10, 22, 44, 0.36)',
+      backgroundDark: 'rgba(10, 22, 44, 0.36)',
+      headerTextColor: '#eef6ff',
       headerTextColorDark: '#f2f2f7',
       width: 780,
       height: 760,

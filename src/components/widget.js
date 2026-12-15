@@ -94,7 +94,7 @@ export class Widget extends SunPanelWidgetElement {
     // 登录态读云端，公开模式读本机缓存：退出登录后事件不会“消失”
     const { values } = await db.readMany(['list', 'settings']);
     const list = values.list || [];
-    this._events = Array.isArray(list) ? list : [];
+    this._events = Array.isArray(list) ? list.filter(e => e.type !== 'rest' || values.settings?.showRoster !== false) : [];
     if (values.settings) this._settings = values.settings;
     this.loading = false;
     this._compute();

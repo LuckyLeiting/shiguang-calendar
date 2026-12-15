@@ -1,6 +1,7 @@
 import { SunPanelPageElement } from '@sun-panel/micro-app';
 import { html, css } from 'lit';
 import { DEFAULT_CONFIG, resolveConfig, hexToRgba } from '../utils/theme.js';
+import { datePicker } from './datePicker.js';
 import { EVENT_TYPES, formatDate, parseDate, nextOccurrence, daysUntil } from '../utils/events.js';
 import { solarToLunar, LUNAR_MONTH_LABELS, LUNAR_DAY_LABELS } from '../utils/lunar.js';
 import { createStore } from '../utils/store.js';
@@ -39,12 +40,20 @@ export class WidgetConfig extends SunPanelPageElement {
     textShadow: { state: true },
     saving: { state: true },
     toast: { state: true },
+    editing: { state: true },
+    payday: { state: true },
+    showRoster: { state: true },
+    restDates: { state: true },
+    restMonth: { state: true },
     loading: { state: true },
   };
 
   constructor() {
     super();
     this.events = [];
+    this.editing = new Map();
+    this.restDates = new Set();
+    this.restMonth = new Date();
     this.bgMode = DEFAULT_CONFIG.bgMode;
     this.bgColor = DEFAULT_CONFIG.bgColor;
     this.bgOpacity = DEFAULT_CONFIG.bgOpacity;
@@ -81,9 +90,15 @@ export class WidgetConfig extends SunPanelPageElement {
 
   async _loadEvents() {
     const db = this._db || createStore(this.spCtx, { node: 'events', prefix: 'sp:calendarTerms:' });
-    const { values } = await db.readMany(['list']);
+    const { values } = await db.readMany(['list', 'settings']);
     const list = values.list || [];
-    this.events = Array.isArray(list) ? list.map((e) => ({ ...e })) : [];
+    const entries = Array.isArray(list) ? list : [];
+    this.restDates = new Set(entries.filter(e => e.type === 'rest').map(e => e.date));
+    this.showRoster = values.settings?.showRoster ?? (this.restDates.size > 0);
+    const existing = entries.find(e => e.type === 'payday');
+    const legacy = !existing && entries.find(e => e.type === 'custom' && e.monthly && e.calendar !== 'lunar' && e.title === '发工资啦');
+    this.payday = existing || {id:'salary-payday',type:'payday',title:'发工资啦',emoji:'💰',enabled:!!legacy,day:legacy ? Number(legacy.date.slice(-2)) : 20, weekends:false};
+    this.events = entries.filter(e => e.type !== 'rest' && e.type !== 'payday' && e !== legacy).map(e => ({ ...e }));
     this.loading = false;
   }
 
@@ -104,22 +119,24 @@ export class WidgetConfig extends SunPanelPageElement {
     if (cal === 'lunar') {
       const d = parseDate(e.date) || new Date();
       const l = solarToLunar(d.getFullYear(), d.getMonth() + 1, d.getDate());
-      this._updateEvent(e.id, { calendar: 'lunar', lMonth: l.lMonth, lDay: l.lDay, yearly: true });
+      this._updateEvent(e.id, { calendar: 'lunar', lMonth: l.lMonth, lDay: l.lDay, yearly: true, monthly: false });
     } else {
       this._updateEvent(e.id, { calendar: 'solar' });
     }
   }
 
   _addEvent(type = 'birthday') {
+    const id = this._uid();
+    this.editing = new Map(this.editing).set(id, null);
     this.events = [
       ...this.events,
       {
-        id: this._uid(),
+        id,
         title: type === 'birthday' ? '我的生日' : EVENT_TYPES[type].label,
         date: formatDate(new Date()),
         type,
         calendar: 'solar',
-        yearly: true,
+        yearly: type !== 'rest',
         emoji: EVENT_TYPES[type]?.emoji || '📌',
       },
     ];
@@ -145,7 +162,7 @@ export class WidgetConfig extends SunPanelPageElement {
     }, 3000);
   }
 
-  async handleSave() {
+  async handleSave(close = true) {
     this.saving = true;
     try {
       // 事件写入数据节点（用户级，跨卡片共享）
@@ -161,7 +178,8 @@ export class WidgetConfig extends SunPanelPageElement {
             title: e.title.trim(),
             date: lunar && occ ? formatDate(occ) : e.date,
             type: e.type || 'reminder',
-            yearly: lunar ? true : !!e.yearly,
+            yearly: lunar || (!e.monthly && !!e.yearly),
+            monthly: !lunar && !!e.monthly,
             calendar: lunar ? 'lunar' : 'solar',
             lMonth: lunar ? Number(e.lMonth) : undefined,
             lDay: lunar ? Number(e.lDay) : undefined,
@@ -178,6 +196,7 @@ export class WidgetConfig extends SunPanelPageElement {
         textColor: this.textColor,
         accent: this.accent,
         showLunar: !!this.showLunar,
+        showRoster: !!this.showRoster,
         includeTerms: !!this.includeTerms,
         includeFestivals: !!this.includeFestivals,
         textShadow: !!this.textShadow,
@@ -186,7 +205,7 @@ export class WidgetConfig extends SunPanelPageElement {
       // 存配置：登录态双写（云端 + 本机），公开模式只落本机；写入不再抛错
       const saveResult = await (
         this._db || createStore(this.spCtx, { node: 'events', prefix: 'sp:calendarTerms:' })
-      ).writeMany({ list: clean, settings });
+      ).writeMany({ list: [...clean, ...(this.payday ? [this.payday] : []), ...Array.from(this.restDates || []).sort().map(date => ({ id: `rest-${date}`, type: 'rest', date, title: '休息日', emoji: EVENT_TYPES.rest.emoji, calendar: 'solar', yearly: false }))], settings });
 
       let widgetSaved = true;
       try {
@@ -220,7 +239,8 @@ export class WidgetConfig extends SunPanelPageElement {
         msg = '已保存到本机（公开模式不写账号数据，换设备需重设）';
       }
       this._notify(msg);
-      setTimeout(() => this.spCtx?.api?.window?.close?.(), 380);
+      this.editing = new Map();
+      if (close !== false) setTimeout(() => this.spCtx?.api?.window?.close?.(), 380);
     } catch (e) {
       this._notify(`保存失败：${e?.message || e}`);
     } finally {
@@ -265,20 +285,93 @@ export class WidgetConfig extends SunPanelPageElement {
     }
   }
 
+  _eventSummary(e) {
+    const date = e.calendar === 'lunar' ? `农历 ${LUNAR_MONTH_LABELS[e.lMonth-1]}${LUNAR_DAY_LABELS[e.lDay-1]}` : e.date;
+    const next = nextOccurrence(e);
+    const n = next ? daysUntil(next) : null;
+    return html`<div class="item item-row summary-event">
+      <span style="font-size:22px">${e.emoji}</span>
+      <div style="flex:1;min-width:90px;overflow-wrap:anywhere"><b>${e.title}</b><div class="muted">${date}${e.monthly ? ` 起 · 每月 ${Number(e.date.slice(-2))} 日` : e.yearly ? ' · 每年' : ''}</div></div>
+      <span class="hint">${n === null ? '' : n < 0 ? '已过' : n ? `${n} 天后` : '今天'}</span>
+      <button class="ghost edit-event" @click=${()=>{ this.editing=new Map(this.editing).set(e.id,{...e}); }}>修改</button>
+    </div>`;
+  }
+
+  _cancelEdit(id) {
+    const previous = this.editing.get(id);
+    if (previous) this._updateEvent(id, previous);
+    else this.events = this.events.filter(e=>e.id!==id);
+    const next = new Map(this.editing);
+    next.delete(id);
+    this.editing = next;
+  }
+
+  _salarySettings() {
+    const p = this.payday;
+    if (!p) return '';
+    const next = nextOccurrence(p);
+    const change = patch => { this.payday = { ...this.payday, ...patch }; };
+    return html`<section class="card">
+      <div class="card-head"><h2>${p.emoji} 发工资啦</h2><label class="yearly"><input type="checkbox" .checked=${p.enabled} @change=${ev=>change({enabled:ev.target.checked})}>启用发薪日</label></div>
+      ${p.enabled ? html`<div class="item-row">每月 <select class="lun" aria-label="发薪日期" @change=${ev=>change({day:Number(ev.target.value)})}>${Array.from({length:31},(_,i)=>html`<option value=${i+1} ?selected=${p.day===i+1}>${i+1}日</option>`)}</select>
+      <label class="yearly"><input type="checkbox" .checked=${p.weekends} @change=${ev=>change({weekends:ev.target.checked})}>普通周末也顺延</label>
+      <strong style="color:#ffe999">下次预计 ${next ? formatDate(next) : '请重新选择'}</strong></div>
+      <p class="muted">遇官方放假顺延至下个工作日，补班算工作日，个人排休不影响。短月按月末计算。仅内置 2026、2027 年放假调休表，其他年份仅按周末选项估算。</p>` : ''}
+    </section>`;
+  }
+
+  _restPicker() {
+    const y = this.restMonth.getFullYear();
+    const m = this.restMonth.getMonth();
+    const days = Array.from({ length: new Date(y, m + 1, 0).getDate() }, (_, i) => formatDate(new Date(y, m, i + 1)));
+    const count = days.filter(d => this.restDates.has(d)).length;
+    const history = new Map();
+    for (const date of [...this.restDates].sort()) {
+      const key = date.slice(0,7);
+      if (!history.has(key)) history.set(key, []);
+      history.get(key).push(Number(date.slice(8)));
+    }
+    const current = formatDate(this.restMonth).slice(0,7);
+    const toggle = date => {
+      const picked = new Set(this.restDates);
+      if (picked.has(date)) picked.delete(date);
+      else picked.add(date);
+      this.restDates = picked;
+    };
+    return html`<details class="card roster">
+      <summary>每月休息日 <span>${y} 年 ${m + 1} 月 · 已选 ${count} 天</span></summary>
+      <div class="rest-nav">
+        <select class="lun" aria-label="排休年份" @change=${ev => { this.restMonth = new Date(Number(ev.target.value),m,1); }}>${Array.from({length:201},(_,i)=>html`<option value=${1900+i} ?selected=${1900+i===y}>${1900+i}年</option>`)}</select>
+        <select class="lun" aria-label="排休月份" @change=${ev => { this.restMonth = new Date(y,Number(ev.target.value)-1,1); }}>${Array.from({length:12},(_,i)=>html`<option value=${i+1} ?selected=${i===m}>${i+1}月</option>`)}</select>
+        <button @click=${() => { this.restMonth = new Date(); }}>回到本月</button>
+      </div>
+      <div class="rest-grid">
+        ${Array.from('一二三四五六日', day => html`<span>周${day}</span>`)}
+        ${days.map((date,i) => html`<button aria-label=${date} aria-pressed=${String(this.restDates.has(date))} style=${i ? '' : `grid-column:${(new Date(y,m,1).getDay()+6)%7+1}`} @click=${() => toggle(date)}>${i+1}${this.restDates.has(date) ? ' 休' : ''}</button>`)}
+      </div>
+      <p class="muted">点日期选休，再点取消。换月后选择保留，点右上角保存。</p>
+      <details class="history"><summary>排休记录 · ${history.size} 个月</summary>
+        ${history.size ? [...history].reverse().map(([key,dates])=>html`<button class="history-row" aria-current=${String(current===key)} @click=${()=>{ this.restMonth=parseDate(key+'-01'); }}><b>${key}</b><span>${dates.join('、')} 日</span><strong>${dates.length} 天</strong></button>`) : html`<p class="muted">还没有选休记录</p>`}
+      </details>
+    </details>`;
+  }
+
   render() {
     return html`
-      <div class="wrap ${this._dark ? 'dark' : ''}">
+      <div class="wrap dark">
         <header class="head">
           <div>
             <h1>日历倒计时</h1>
             <p>管理倒计时事件，并调整卡片外观。背景默认完全透明。</p>
           </div>
           <div class="head-right">
-            <button class="primary sm" ?disabled=${this.saving} @click=${this.handleSave}>
+            <button class="primary sm" ?disabled=${this.saving || this.loading} @click=${this.handleSave}>
               ${this.saving ? '保存中…' : '保存'}
             </button>
           </div>
         </header>
+        ${this.loading || !this.showRoster ? '' : this._restPicker()}
+        ${this.loading ? '' : this._salarySettings()}
 
         <section class="card">
           <div class="card-head">
@@ -291,7 +384,11 @@ export class WidgetConfig extends SunPanelPageElement {
     : this.events.length
       ? html`<div class="list">
                   ${this.events.map(
-    (e) => html`<div class="item">
+    (e) => !this.editing.has(e.id) ? this._eventSummary(e) : html`<div class="item">
+                      <div class="item-row" style="justify-content:flex-end">
+                        <button class="ghost" @click=${()=>this._cancelEdit(e.id)}>取消</button>
+                        <button class="primary sm" title="保存当前所有设置并收起编辑" ?disabled=${this.saving} @click=${()=>this.handleSave(false)}>保存全部</button>
+                      </div>
                       <div class="item-row">
                         <label title="输入或粘贴表情，Windows 可按 Win + 句号">图标 <input aria-label="自定义图标" style="width:3em;text-align:center;font-size:17px;padding:3px;border:1px solid #8995a688;border-radius:6px;background:transparent;color:inherit" maxlength="32" .value=${e.emoji || ''} placeholder="✨" @focus=${ev => ev.target.select()} @input=${ev => this._updateEvent(e.id, { emoji: ev.target.value })} /></label>
                         <input aria-label="节日名称" style="min-width:0;border:1px solid #8995a688;border-radius:6px;padding:6px"
@@ -346,22 +443,23 @@ export class WidgetConfig extends SunPanelPageElement {
                                   </option>`,
   )}
                               </select>`
-    : html`<input
-                              class="date"
-                              type="date"
-                              .value=${e.date}
-                              @change=${(ev) => this._updateEvent(e.id, { date: ev.target.value })}
-                            />`}
+    : datePicker(e.date, date => this._updateEvent(e.id, { date }))}
                         <select
                           class="type"
                           .value=${e.type || 'reminder'}
                           @change=${(ev) => {
     const type = ev.target.value;
     const emoji = !e.emoji || e.emoji === EVENT_TYPES[e.type]?.emoji ? EVENT_TYPES[type].emoji : e.emoji;
-    this._updateEvent(e.id, { type, emoji });
+    const patch = { type, emoji };
+    if (type === 'rest') {
+      patch.yearly = false;
+      patch.calendar = 'solar';
+      if (e.title === EVENT_TYPES[e.type]?.label || e.title === '我的生日') patch.title = '休息日';
+    }
+    this._updateEvent(e.id, patch);
   }}
                         >
-                          ${Object.entries(EVENT_TYPES).map(
+                          ${Object.entries(EVENT_TYPES).filter(([key]) => key !== 'rest').map(
     ([k, v]) => html`<option value=${k} ?selected=${(e.type || 'reminder') === k}>
                               ${v.emoji} ${v.label}
                             </option>`,
@@ -369,14 +467,9 @@ export class WidgetConfig extends SunPanelPageElement {
                         </select>
                         ${e.calendar === 'lunar'
     ? html`<span class="yearly lun-note">每年</span>`
-    : html`<label class="yearly">
-                              <input
-                                type="checkbox"
-                                .checked=${!!e.yearly}
-                                @change=${(ev) => this._updateEvent(e.id, { yearly: ev.target.checked })}
-                              />
-                              每年重复
-                            </label>`}
+    : html`<label class="yearly"><input type="checkbox" .checked=${!!e.yearly && !e.monthly} @change=${ev => this._updateEvent(e.id, { yearly: ev.target.checked, monthly: false })} />每年重复</label>
+              <label class="yearly"><input type="checkbox" .checked=${!!e.monthly} @change=${ev => this._updateEvent(e.id, { monthly: ev.target.checked, yearly: false })} />每月重复</label>
+              ${e.monthly ? html`<span class="hint">从 ${e.date} 起，每月 ${Number(e.date.slice(-2))} 日${Number(e.date.slice(-2)) > 28 ? '（无此日的月份跳过）' : ''}</span>` : ''}`}
                         ${this._eventPreview(e) != null
     ? html`<span class="left-days">${this._eventPreview(e)} 天后</span>`
     : ''}
@@ -477,6 +570,10 @@ export class WidgetConfig extends SunPanelPageElement {
             <span>显示农历</span>
           </label>
           <label class="switch">
+            <input type="checkbox" .checked=${!!this.showRoster} @change=${ev => { this.showRoster = ev.target.checked; }} />
+            <span>启用每月排休（关闭后保留记录）</span>
+          </label>
+          <label class="switch">
             <input type="checkbox" .checked=${this.includeFestivals} @change=${(e) => (this.includeFestivals = e.target.checked)} />
             <span>内置节日倒计时（春节、中秋、国庆等）</span>
           </label>
@@ -491,7 +588,7 @@ export class WidgetConfig extends SunPanelPageElement {
         </section>
 
         <footer class="foot">
-          <button class="primary" ?disabled=${this.saving} @click=${this.handleSave}>
+          <button class="primary" ?disabled=${this.saving || this.loading} @click=${this.handleSave}>
             ${this.saving ? '保存中…' : '保存'}
           </button>
         </footer>
@@ -516,8 +613,45 @@ export class WidgetConfig extends SunPanelPageElement {
       /* 自带底色：不依赖宿主窗口背景，避免深色窗口里深字看不见 */
       background: linear-gradient(160deg, #eef2fb 0%, #f7f1f8 100%);
     }
+    .roster summary {cursor:pointer;font-size:14px;font-weight:600;}
+    .roster summary span {float:right;color:#c5f78a;font-size:12px;}
+    .rest-nav {display:flex;justify-content:center;gap:8px;margin:12px 0;flex-wrap:wrap;}
+    .rest-nav select.lun {width:auto;min-width:82px;padding:5px 8px;}
+    .roster .rest-nav button {padding:4px 10px;}
+    .roster .history {max-height:190px;overflow:auto;}
+    .history summary {padding:8px 0;color:#bcd1eb;}
+    .roster .history-row {display:grid;grid-template-columns:72px 1fr 50px;gap:8px;align-items:center;width:100%;text-align:left;padding:8px;margin-top:5px;}
+    .history-row strong {color:#c5f78a;text-align:right;}
+    .history-row[aria-current=true] {border-color:#9be5b499;}
+    .summary-event {display:flex;align-items:center;gap:12px;}
+    .summary-event .muted {margin:4px 0 0;}
+    .rest-grid {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;text-align:center;}
+    .rest-grid span {font-size:12px;color:#bbcee7;}
+    .roster button {background:#ffffff0d;border:1px solid #ffffff1a;border-radius:8px;color:#edf5ff;cursor:pointer;min-height:32px;padding:3px;}
+    .roster button:hover {border-color:#b7e888;}
+    .roster button[aria-pressed=true] {color:#d5ffa1;background:#8ec84c38;border-color:#abdf7566;font-weight:bold;}
     .wrap.dark {
-      background: linear-gradient(160deg, #1a1d26 0%, #241d29 100%);
+      background: linear-gradient(125deg,rgba(11,37,65,.58),rgba(32,23,61,.60));
+      -webkit-backdrop-filter: blur(28px) saturate(135%);
+      backdrop-filter: blur(28px) saturate(135%);
+      color-scheme: dark;
+      scrollbar-color: #ffffff45 transparent;
+    }
+    .wrap.dark .card {
+      background: linear-gradient(150deg,#ffffff0e,#ffffff05);
+      border-color: #ffffff1c;
+      backdrop-filter: blur(18px);
+    }
+    .wrap.dark select.type, .wrap.dark select.lun, .wrap.dark input.date {
+      background-color: #132743bf; color: #f1f6ff; border-color: #ffffff30;
+    }
+    .wrap.dark select option { background-color:#1a2c48; color:#f1f6ff; }
+    .wrap.dark select option:checked { background-color:#27567c; color:white; }
+    @supports (appearance: base-select) {
+      .wrap.dark select, .wrap.dark select::picker(select) { appearance:base-select; }
+      .wrap.dark select::picker(select) { max-height: min(260px,45vh); overflow:auto; color-scheme:dark; scrollbar-color:#7693b8 #192b45; border:1px solid #ffffff33; border-radius:10px; background:#192b45; padding:4px; }
+      .wrap.dark select option { padding:5px 8px; border-radius:5px; }
+      .wrap.dark select option:hover { background:#315479; }
     }
     .head {
       display: flex;
