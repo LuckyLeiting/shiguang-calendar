@@ -13,6 +13,7 @@ export default {
   // 应用唯一标识（必须与商店里已建应用的 ID 完全一致，注意大写 C）
   microAppId: 'chenggegedeid-CalendarTerms',
   // 应用版本
+  // 构建时同步到 app.json 和安装包文件名，不手改生成的清单。
   version: '2.3.1',
   // 入口文件
   entry: 'main.js',
