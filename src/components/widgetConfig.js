@@ -94,6 +94,7 @@ export class WidgetConfig extends SunPanelPageElement {
     const list = values.list || [];
     const entries = Array.isArray(list) ? list : [];
     this.restDates = new Set(entries.filter(e => e.type === 'rest').map(e => e.date));
+    // 老版本没有开关：有排休记录时默认打开；手动关闭后仍保留历史。
     this.showRoster = values.settings?.showRoster ?? (this.restDates.size > 0);
     const existing = entries.find(e => e.type === 'payday');
     const legacy = !existing && entries.find(e => e.type === 'custom' && e.monthly && e.calendar !== 'lunar' && e.title === '发工资啦');
