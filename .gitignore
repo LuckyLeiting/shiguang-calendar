@@ -2,6 +2,9 @@ node_modules
 dist
 .history
 packages/
+# 安装包仅发布到 Releases，清单由构建配置生成
+/*.zip
+/app.json
 .DS_Store
 .template-sync-info.json
 
