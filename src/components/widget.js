@@ -301,6 +301,7 @@ export class Widget extends SunPanelWidgetElement {
     return html`<div class="s-1xfull ${cls}">${list.map((i) => this._pill(i))}</div>`;
   }
 
+  // 使用倒计时计算后的本地年月日，跨年或顺延时也定位到实际日期。
   _jump(ev, item) {
     ev.stopPropagation();
     const d = item.date;
