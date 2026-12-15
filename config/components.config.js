@@ -15,7 +15,7 @@ export default {
     'calendar-config': {
       component: CalendarConfig,
       type: 'config',
-      // 配置页背景（深色模式下用 backgroundDark）
+      // 与主月历共用半透明底色，避免宿主浅色主题遮住磨砂背景。
       background: 'rgba(10, 22, 44, 0.36)',
       backgroundDark: 'rgba(10, 22, 44, 0.36)',
       headerTextColor: '#eef6ff',
