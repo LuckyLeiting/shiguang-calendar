@@ -25,7 +25,7 @@
 
 ## 安装
 
-下载 [v2.3.1 微应用安装包](https://github.com/LuckyLeiting/shiguang-calendar/raw/refs/heads/main/chenggegedeid-CalendarTerms-2.3.1.zip)，在面板的微应用管理中直接导入 ZIP，不要导入仓库源码压缩包。添加「拾光日历」，选择 `1xfull` 横条或 `4x4` 月历。升级前请备份个人事件。公开模式事件仅存于当前浏览器。
+下载 [v2.3.1 微应用安装包](https://github.com/LuckyLeiting/shiguang-calendar/releases/download/v2.3.1/chenggegedeid-CalendarTerms-2.3.1.zip)，在面板的微应用管理中直接导入 ZIP，不要导入仓库源码压缩包。添加「拾光日历」，选择 `1xfull` 横条或 `4x4` 月历。升级前请备份个人事件。公开模式事件仅存于当前浏览器。
 
 ## 本地构建
 
